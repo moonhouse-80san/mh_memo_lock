@@ -1,6 +1,6 @@
 <?php
 /**
- * 메모 게시판 이중잠금 (mh_memo_lock) 애드온 v1.0.0 (2026-12-26: 게시판 이탈 시 즉시 재잠금)
+ * 메모 게시판 이중잠금 (mh_memo_lock) 애드온 v1.1.0 (2026-12-28: 5회 실패 경고 메일)
  *
  * 위치: ./addons/mh_memo_lock/mh_memo_lock.addon.php
  *
@@ -18,6 +18,8 @@
  *      · 미해제 상태면 CSRF 검증·5회 실패 시 10분(600초) 대기·password_verify(lock_hash.php 의 bcrypt 해시)를 거쳐
  *        잠금 화면(독립 HTML, 메모 제목·본문 절대 미출력)을 보여 주고 exit. 지문(WebAuthn)으로 열기 버튼도 이 화면에 있다.
  *      · 5회 실패 기록은 세션과 별개로 서버측 data/ratelimit.php((member_srl|IP) 키, flock, 0600)에 저장되어 쿠키를 지워도 유지된다.
+ *      · 5회 실패로 잠금이 발동되는 시점에 애드온 설정 alert_email(경고 알림 메일 주소)이 있으면 라이믹스 Mail 로 경고 메일 1통을 보낸다
+ *        (발생 시각·접속 IP·대상 게시판·User-Agent 요약만 담고 비밀번호는 담지 않음, 발송 실패해도 잠금 흐름 유지).
  *      · 잠금 대상 게시판 문서의 첨부파일 요청(procFileDownload/procFileOutput 등)은 잠금 해제 전이면 403으로 차단한다.
  *      · POST mh_memo_lock_action=lock 또는 GET mh_memo_lock_out=1 → 세션 해제값 삭제 후 대상 게시판('/<mid>')으로 302.
  *   2) before_display_content — 잠금 해제 전에는 HTML 출력에서 잠금 대상 게시판 문서 링크(/<mid>/<srl>, mid=<mid>&document_srl=,
@@ -159,6 +161,10 @@ if ($called_position === 'before_module_proc')
 			else
 			{
 				$mhml_blocked = mhml_record_fail();
+				if ($mhml_blocked)
+				{
+					mhml_send_lockout_alert_mail($mhml_target_mid, $mhml_info);
+				}
 				$mhml_msg = '비밀번호가 일치하지 않습니다.';
 				if ($mhml_blocked)
 				{

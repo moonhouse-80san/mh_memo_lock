@@ -1,12 +1,13 @@
 <?php
 /**
- * 메모 게시판 이중잠금 (mh_memo_lock) — 공용 라이브러리 v1.0.0 (2026-12-26 이탈 시 즉시 재잠금)
+ * 메모 게시판 이중잠금 (mh_memo_lock) — 공용 라이브러리 v1.1.0 (2026-12-28 5회 실패 경고 메일)
  *
  * 위치: ./addons/mh_memo_lock/lib.php
  *
  * 하는 일
  *   - 잠금 대상 게시판(mid) 설정(lock_mids, 쉼표 구분, 기본 memo) 파싱·판정
  *   - 잠금 세션(30분 슬라이딩 · 게시판 mid 귀속)·5회 실패 제한(서버측 data/ratelimit.php, flock, 0600) 헬퍼
+ *   - 5회 실패 잠금 발동 시 설정한 메일 주소(alert_email)로 경고 메일 발송(라이믹스 Mail, 실패해도 잠금 흐름 유지)
  *   - 게시판 이탈 시 즉시 재잠금: 같은 게시판 안에서의 이동(목록·본문·글쓰기·AJAX·첨부·이미지)은 유지하고,
  *     잠금 게시판 밖의 일반 HTML 문서(GET document)로 나가는 순간 잠금 해제 세션을 지운다(mhml_clear_unlocked_on_leave).
  *   - WebAuthn(패스키/지문) 등록·인증 검증 — 외부 라이브러리 없이 순수 PHP + openssl
@@ -541,6 +542,175 @@ function mhml_record_fail()
 		$_SESSION['mh_memo_lock_fails'] = 0;
 	}
 	return $blocked;
+}
+
+/* -------------------------------------------------------------------------
+ * 5회 실패 경고 메일 — 애드온 설정 alert_email (비워 두면 발송 안 함)
+ *   · 비밀번호 5회 연속 오류로 잠금이 발동되는 시점에 경고 메일 1통을 보낸다.
+ *   · 메일에는 발생 시각(KST)·접속 IP·대상 게시판·User-Agent 요약만 담고, 입력한 비밀번호는 절대 담지 않는다.
+ *   · 메일 발송이 실패해도 잠금/응답 흐름은 절대 깨지지 않게 try/catch 로 감싼다.
+ * ---------------------------------------------------------------------- */
+
+/**
+ * 경고 알림 메일 주소(alert_email) — 형식이 올바른 주소가 아니면 ''.
+ *
+ * @param object|array|null $addon_info
+ * @return string
+ */
+function mhml_get_alert_email($addon_info = null)
+{
+	$cfg = mhml_addon_config($addon_info);
+	$raw = '';
+	if (is_object($cfg) && isset($cfg->alert_email))
+	{
+		$raw = (string)$cfg->alert_email;
+	}
+	elseif (is_array($cfg) && isset($cfg['alert_email']))
+	{
+		$raw = (string)$cfg['alert_email'];
+	}
+	$raw = trim($raw);
+	if ($raw === '' || strlen($raw) > 254)
+	{
+		return '';
+	}
+	if (!filter_var($raw, FILTER_VALIDATE_EMAIL))
+	{
+		return '';
+	}
+	return $raw;
+}
+
+/**
+ * 경고 메일 제목에 쓸 사이트 이름 — Context 사이트 제목 → mail.default_name → HTTP_HOST → 'Rhymix'.
+ *
+ * @return string
+ */
+function mhml_alert_site_title()
+{
+	$title = '';
+	try
+	{
+		if (class_exists('Context', false))
+		{
+			$t = Context::getSiteTitle();
+			if (is_string($t) && trim($t) !== '')
+			{
+				$title = trim($t);
+			}
+		}
+	}
+	catch (Throwable $e)
+	{
+	}
+	if ($title === '')
+	{
+		try
+		{
+			if (function_exists('config'))
+			{
+				$t = config('mail.default_name');
+				if (is_string($t) && trim($t) !== '')
+				{
+					$title = trim($t);
+				}
+			}
+		}
+		catch (Throwable $e)
+		{
+		}
+	}
+	if ($title === '' && !empty($_SERVER['HTTP_HOST']))
+	{
+		$title = (string)$_SERVER['HTTP_HOST'];
+	}
+	return $title !== '' ? $title : 'Rhymix';
+}
+
+/**
+ * 비밀번호 5회 실패로 잠금이 발동했을 때 경고 메일을 보낸다.
+ *  · alert_email 이 비어 있거나 형식이 틀리면 보내지 않는다(false).
+ *  · 어떤 이유로든 예외가 나도 false 만 돌려주고 호출 흐름을 깨지 않는다.
+ *
+ * @param string $mid 대상 게시판 mid
+ * @param object|array|null $addon_info
+ * @return bool 실제로 발송 요청이 성공했으면 true
+ */
+function mhml_send_lockout_alert_mail($mid = '', $addon_info = null)
+{
+	$email = mhml_get_alert_email($addon_info);
+	if ($email === '')
+	{
+		return false;
+	}
+	try
+	{
+		if (!class_exists('\\Rhymix\\Framework\\Mail'))
+		{
+			return false;
+		}
+		$site_title = mhml_alert_site_title();
+		$mid = strtolower(trim((string)$mid));
+		if ($mid === '' && !empty($_SESSION['mh_memo_lock_return_mid']) && is_string($_SESSION['mh_memo_lock_return_mid']))
+		{
+			$mid = strtolower(trim($_SESSION['mh_memo_lock_return_mid']));
+		}
+		if ($mid === '' || !preg_match('/^[a-z0-9_-]+$/', $mid))
+		{
+			$mids = mhml_get_lock_mids($addon_info);
+			$mid = isset($mids[0]) ? $mids[0] : MHML_DEFAULT_MID;
+		}
+		$board_title = '';
+		try
+		{
+			$board_title = (string)mhml_module_title_by_mid($mid);
+		}
+		catch (Throwable $e)
+		{
+			$board_title = '';
+		}
+		$board_label = '/' . $mid . ($board_title !== '' ? ' (' . $board_title . ')' : '');
+		$ip = mhml_client_ip();
+		$ua = isset($_SERVER['HTTP_USER_AGENT']) ? (string)$_SERVER['HTTP_USER_AGENT'] : '';
+		if (function_exists('mb_substr'))
+		{
+			$ua = mb_substr($ua, 0, 200, 'UTF-8');
+		}
+		else
+		{
+			$ua = substr($ua, 0, 200);
+		}
+		$when = date('Y-m-d H:i:s') . ' (' . date('T') . ')';
+		$minutes = max(1, (int)ceil(MHML_BLOCK_SECONDS / 60));
+		$esc = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
+		$subject = '[' . $site_title . '] 게시판 잠금 비밀번호 ' . MHML_MAX_FAILS . '회 오류 경고';
+		$body = '<div style="font-family:Arial,\'Malgun Gothic\',sans-serif;font-size:14px;line-height:1.6;color:#222">'
+			. '<h2 style="margin:0 0 12px;font-size:18px">게시판 잠금 비밀번호 ' . MHML_MAX_FAILS . '회 오류 경고</h2>'
+			. '<p>잠금 게시판의 입장 비밀번호를 ' . MHML_MAX_FAILS . '회 연속 틀려 ' . $minutes . '분 동안 잠금이 걸렸습니다.</p>'
+			. '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;border:1px solid #ccc;min-width:360px">'
+			. '<tr><th align="left" style="border:1px solid #ccc;background:#f5f5f5">발생 시각</th><td style="border:1px solid #ccc">' . $esc($when) . '</td></tr>'
+			. '<tr><th align="left" style="border:1px solid #ccc;background:#f5f5f5">접속 IP</th><td style="border:1px solid #ccc">' . $esc($ip) . '</td></tr>'
+			. '<tr><th align="left" style="border:1px solid #ccc;background:#f5f5f5">대상 게시판</th><td style="border:1px solid #ccc">' . $esc($board_label) . '</td></tr>'
+			. '<tr><th align="left" style="border:1px solid #ccc;background:#f5f5f5">브라우저</th><td style="border:1px solid #ccc">' . $esc($ua !== '' ? $ua : '(없음)') . '</td></tr>'
+			. '</table>'
+			. '<p style="color:#666">' . $minutes . '분 뒤에 다시 시도할 수 있습니다. 입력한 비밀번호는 이 메일에 담지 않습니다.</p>'
+			. '</div>';
+		$mail = new \Rhymix\Framework\Mail();
+		$from = function_exists('config') ? config('mail.default_from') : '';
+		$from_name = function_exists('config') ? config('mail.default_name') : '';
+		if (is_string($from) && $from !== '')
+		{
+			$mail->setFrom($from, is_string($from_name) && $from_name !== '' ? $from_name : null);
+		}
+		$mail->addTo($email);
+		$mail->setSubject($subject);
+		$mail->setBody($body, 'text/html');
+		return (bool)$mail->send(true);
+	}
+	catch (Throwable $e)
+	{
+		return false;
+	}
 }
 
 /* -------------------------------------------------------------------------

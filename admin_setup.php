@@ -1,6 +1,6 @@
 <?php
 /**
- * 메모 게시판 이중잠금 (mh_memo_lock) — 애드온 설정 화면 정리 + 잠금 비밀번호 설정 (v1.0.0)
+ * 메모 게시판 이중잠금 (mh_memo_lock) — 애드온 설정 화면 정리 + 잠금 비밀번호 설정 (v1.1.0)
  *
  * 위치: ./addons/mh_memo_lock/admin_setup.php
  *
@@ -111,7 +111,7 @@ function mhml_admin_setup_filter()
 		ctl.appendChild(document.createElement('br'));
 		var help = document.createElement('span');
 		help.className = 'x_help-inline';
-		help.textContent = '비워 두면 기존 비밀번호를 유지합니다. 입력 후 저장하면 bcrypt 해시로 lock_hash.php에 저장되고 이 칸의 평문은 저장 직후 비워집니다.';
+		help.textContent = '비워 두면 기존 비밀번호를 유지합니다. 입력 후 저장하면 bcrypt 해시로만 서버에 저장되고 이 칸의 평문은 저장 직후 비워집니다.';
 		ctl.appendChild(help);
 		grp.appendChild(ctl);
 		sec.appendChild(grp);
@@ -151,6 +151,13 @@ function mhml_admin_setup_filter()
 			input.setAttribute('placeholder', 'memo');
 			input.setAttribute('autocomplete', 'off');
 			input.setAttribute('spellcheck', 'false');
+		}
+		var alertInput = document.getElementById('alert_email');
+		if (alertInput) {
+			alertInput.setAttribute('type', 'email');
+			alertInput.setAttribute('placeholder', 'name@example.com');
+			alertInput.setAttribute('autocomplete', 'off');
+			alertInput.setAttribute('spellcheck', 'false');
 		}
 	}
 	if (document.readyState === 'loading') {
