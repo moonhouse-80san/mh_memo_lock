@@ -1,0 +1,8 @@
+# mh_memo_lock — 지문·패스키 자격증명 저장 폴더 (웹 직접 접근 차단)
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

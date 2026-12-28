@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addon version="0.2">
+	<title xml:lang="ko">메모 게시판 이중잠금 (mh_memo_lock)</title>
+	<title xml:lang="en">Memo board double lock (mh_memo_lock)</title>
+	<description xml:lang="ko">관리자 전용 생활 메모 게시판(/memo) 등 지정한 게시판에 서버형 입장 비밀번호 이중잠금과 지문·패스키(WebAuthn)를 다는 애드온입니다. 잠글 게시판의 mid는 설정의 '잠금 대상 게시판 mid' 입력란에 쉼표로 구분해 넣고(비워 두면 기본값 memo), 최고관리자에게만 잠금 화면을 보여 주며 목록·본문·직접 주소와 글쓰기 요청까지 모두 차단합니다. 30분 미사용 시 자동으로 다시 잠기며, 잠금 게시판에서 나가 다른 페이지(홈·다른 게시판 등)에 들어갔다가 다시 들어오면 30분과 무관하게 즉시 다시 잠겨 재인증을 요구합니다(같은 게시판 안에서 목록·본문·글쓰기·검색 이동은 그대로 유지, 브라우저 뒤로가기 캐시로 잠금 풀린 화면이 뜨지 않도록 다시 불러옴). 잠금 화면의 [👆 지문으로 열기] 또는 비밀번호로 엽니다. 잠금 해제 후 상단 바(다크모드 토글 왼쪽)의 [🔒 잠그기]·[👆 지문 등록] 버튼으로 즉시 잠그거나 이 기기(갤럭시 지문·Windows Hello)를 등록·삭제할 수 있습니다. 보안 강화: 비밀번호 5회 실패 시 서버측 파일(data/ratelimit.php, 쿠키를 지워도 유지)로 10분 잠금, 현재 접속 도메인에서 지문 rpId·origin 자동 인식, 잠금 해제 전 통합검색·첨부파일 다운로드·위젯/통합게시판/타임라인 HTML 노출 차단, 자격증명을 PHP 가드 파일(data/credentials.php)로 이관, 글쓰기 화면에서 10분마다 세션 자동 연장. 이 애드온의 관리자 설정 화면에서 새 잠금 비밀번호를 입력해 lock_hash.php 를 자동 생성·변경할 수 있으며(입력값은 bcrypt 해시로만 저장, 평문은 DB에 남기지 않음), lock_hash.php 가 없는 새 설치에서는 잠금 화면에 설정 안내를 표시합니다. Install to ./addons/mh_memo_lock.</description>
+	<description xml:lang="en">Server-side entry lock plus WebAuthn passkey/fingerprint for the admin-only living-memo board (/memo) and any other board whose mid is listed in the '잠금 대상 게시판 mid' setting (comma-separated, default memo). Shows the lock screen only to the top administrator and blocks list, view, direct URLs, write actions, attachment downloads, integration search results and widget/timeline links until unlocked; auto-locks after 30 minutes of inactivity, and immediately re-locks when you leave the locked board for another page (home, another board, etc.) and come back (in-board list/view/write/search navigation stays unlocked; bfcache back navigation reloads from the server). Extends the session every 10 minutes on the board write screen. Unlock with fingerprint (platform authenticator) or the entry password; lock instantly or register/remove devices from the buttons in the top bar (left of the dark-mode toggle) after unlocking. Security: server-side 5-failure rate limit (10 min, survives cookie clearing), automatic rpId/origin from the current domain, PHP-guarded credential storage, HTML output filtering for widgets and timelines. Set or change the lock password from this addon's admin setup screen; only the bcrypt hash is saved to lock_hash.php and the plaintext is never kept in the database. Install to ./addons/mh_memo_lock.</description>
+	<version>1.0.0</version>
+	<date>2026-12-26</date>
+	<author email_address="80san@moonhouse.co.kr" link="https://moonhouse.co.kr/">
+		<name xml:lang="ko">80san</name>
+		<name xml:lang="en">80san</name>
+	</author>
+	<license>LGPL v2</license>
+
+	<extra_vars>
+		<var name="lock_mids" type="text" default="memo">
+			<title xml:lang="ko">잠금 대상 게시판 mid</title>
+			<title xml:lang="en">Board mid(s) to lock</title>
+			<description xml:lang="ko">잠글 게시판의 mid를 쉼표(,)로 구분해 입력하세요. 비워 두면 기본값 memo만 잠깁니다. (예: memo, secret) — 아래 기본 모듈 선택은 비워 두시는 게 안전합니다.</description>
+			<description xml:lang="en">Enter the mid of each board to lock, separated by commas. Leave blank to lock only the default board, memo (e.g. memo, secret). Keep the module selection below empty.</description>
+		</var>
+	</extra_vars>
+</addon>
