@@ -1,10 +1,14 @@
 <?php
 /**
- * 메모 게시판 이중잠금 (mh_memo_lock) — 화면 조각 v1.0.0
+ * 메모 게시판 이중잠금 (mh_memo_lock) — 화면 조각 v1.1.1
  *
  *   mhml_lock_screen($args)  : 잠금 화면 독립 HTML 문자열 (메모 제목·본문은 절대 넣지 않는다)
  *                              입장 비밀번호 칸은 type=text + -webkit-text-security:disc + fetch POST 로 보내
  *                              브라우저 비밀번호 자동완성·저장 제안이 뜨지 않게 한다(폼 안에 type=password 없음).
+ *                              v1.1.1: 지문을 등록한 기기(이 브라우저 localStorage 에 저장한 자격증명 id 가 서버 등록 목록에 있음)에서는
+ *                              비밀번호 입력칸을 숨기고(html.mhml-bio) 페이지 로드 즉시 지문 인증을 자동 호출한다.
+ *                              자동 호출이 막히거나 취소·실패하면 큰 [👆 지문으로 열기] 버튼으로 다시 시도하고,
+ *                              하단의 작은 [비밀번호로 열기] 링크를 누를 때만 비밀번호 입력칸이 나타난다.
  *   mhml_overlay($args)      : 잠금 해제한 관리자에게 대상 게시판 화면 상단 바(다크모드 토글 왼쪽)에 주입할 [잠그기]·[지문 등록] + 패널
  *
  * 두 함수 모두 $args['mid'](잠금 대상 게시판 mid, 기본 memo)를 받아 안내문·기본 경로를 그 게시판 기준으로 그린다.
@@ -44,6 +48,17 @@ function mhml_lock_screen($args)
 	$api = isset($args['api']) ? (string)$args['api'] : '/addons/mh_memo_lock/api.php';
 	$message = isset($args['message']) ? (string)$args['message'] : '';
 	$credCount = isset($args['credCount']) ? (int)$args['credCount'] : 0;
+	$credIds = array();
+	if (isset($args['credIds']) && is_array($args['credIds']))
+	{
+		foreach ($args['credIds'] as $cid)
+		{
+			if (is_string($cid) && $cid !== '')
+			{
+				$credIds[] = $cid;
+			}
+		}
+	}
 	$noPass = !empty($args['noPass']);
 
 	ob_start();
@@ -56,6 +71,24 @@ function mhml_lock_screen($args)
 <meta name="robots" content="noindex, nofollow">
 <meta name="color-scheme" content="light dark">
 <title>🔒 <?php echo mhml_h($lockTitle); ?></title>
+<script>
+(function(){
+  /* 지문 등록 기기 판별 — 이 브라우저(localStorage)에 저장해 둔 자격증명 id 가 서버 등록 목록(credIds)에 있으면
+     '지문 등록 기기'로 본다. 등록·지문 인증 성공 때 localStorage 에 저장하고, 서버에서 기기를 지우면 목록에 없어 자동으로 해제된다. */
+  var CFG = <?php echo mhml_js_json(array('mid' => $mid, 'credIds' => array_values($credIds), 'bioKey' => 'mhml_bio_' . $mid)); ?>;
+  window.MHML_LOCK_CFG = CFG;
+  window.mhmlHasRegisteredBiometric = function(){
+    try {
+      var id = localStorage.getItem(CFG.bioKey || '');
+      if (!id) return false;
+      var ids = CFG.credIds || [];
+      for (var i = 0; i < ids.length; i++){ if (ids[i] === id) return true; }
+      return false;
+    } catch (e){ return false; }
+  };
+  if (window.mhmlHasRegisteredBiometric()) document.documentElement.className += ' mhml-bio';
+})();
+</script>
 <style>
 :root{
   --bg1:#eef2f8; --bg2:#e3e9f4; --card:#ffffff; --ink:#1b2230; --sub:#5b667a; --line:#dfe5ef;
@@ -123,6 +156,14 @@ form{margin:0}
 .open:hover{border-color:var(--accent); color:var(--accent)}
 .note{margin:18px 0 0; color:var(--sub); font-size:12.5px}
 .err{margin:10px 0 0; color:var(--danger); font-size:13.5px; text-align:left; word-break:keep-all}
+/* 지문 등록 기기: 비밀번호 입력 영역은 숨기고, 하단의 작은 [비밀번호로 열기]로만 펼친다 */
+#mhml-pwblock{display:block}
+#mhml-pwlink{display:none; margin:14px auto 0; padding:6px 10px; border:0; background:none; color:var(--sub); font-size:13px; text-decoration:underline; text-underline-offset:3px}
+#mhml-pwlink:hover{color:var(--ink)}
+html.mhml-bio #mhml-pwblock{display:none}
+html.mhml-bio #mhml-pwlink{display:inline-block}
+html.mhml-bio.mhml-pw #mhml-pwblock{display:block}
+html.mhml-bio.mhml-pw #mhml-pwlink{display:none}
 .sr{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap}
 @media (max-width:380px){
   .card{padding:28px 20px 22px; border-radius:18px}
@@ -142,27 +183,32 @@ form{margin:0}
   <?php if ($credCount > 0): ?>
   <button type="button" id="mhml-fp" class="fp">👆 지문으로 열기</button>
   <p class="fp-note">등록된 기기 <?php echo (int)$credCount; ?>개 · 갤럭시 지문 / Windows Hello</p>
+  <div id="mhml-fperr" class="err" role="alert" hidden></div>
   <?php endif; ?>
   <p class="hint" id="mhml-nopass"><b>잠금 비밀번호가 아직 설정되지 않았습니다.</b><br>관리자 애드온 설정(mh_memo_lock)에서 비밀번호를 먼저 설정해 주세요.</p>
   <?php else: ?>
   <?php if ($credCount > 0): ?>
   <button type="button" id="mhml-fp" class="fp">👆 지문으로 열기</button>
   <p class="fp-note">등록된 기기 <?php echo (int)$credCount; ?>개 · 갤럭시 지문 / Windows Hello</p>
+  <div id="mhml-fperr" class="err" role="alert" hidden></div>
   <?php else: ?>
   <p class="hint">등록된 지문이 없습니다.<br>잠금 해제 후 상단 바 오른쪽 <b>👆 지문 등록</b>으로 등록하세요.</p>
   <?php endif; ?>
+  <div id="mhml-pwblock">
   <div class="or"><span>또는 비밀번호</span></div>
   <form method="post" action="<?php echo mhml_h($action); ?>" autocomplete="off" id="mhml-pwform" novalidate>
     <input type="hidden" name="mh_memo_lock_csrf" value="<?php echo mhml_h($csrf); ?>">
     <input type="hidden" name="mh_memo_lock_return" value="<?php echo mhml_h($return); ?>">
     <div class="pw-row">
       <label class="sr" for="mh_memo_lock_pw">입장 비밀번호</label>
-      <input type="text" id="mh_memo_lock_pw" name="mlk_entry_code" placeholder="입장 비밀번호" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" autofocus required maxlength="200">
+      <input type="text" id="mh_memo_lock_pw" name="mlk_entry_code" placeholder="입장 비밀번호" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" required maxlength="200">
       <button type="submit" class="open" id="mhml-open">열기</button>
     </div>
     <div id="mhml-err" class="err" role="alert" hidden></div>
   </form>
-  <p class="note">30분 미사용 시 자동 잠금 · 게시판에서 나가면 즉시 다시 잠김</p>
+  </div>
+  <button type="button" id="mhml-pwlink" class="pw-link">비밀번호로 열기</button>
+  <p class="note">30분 미사용 시 자동 잠금 · 게시판 나가면 즉시 다시 잠김</p>
   <script>
   (function(){
     /* 입장 비밀번호 전송 — 폼 안에 type=password 칸이 없으므로 브라우저가 비밀번호를 저장·자동완성하지 않는다.
@@ -234,6 +280,21 @@ form{margin:0}
         try { PW.focus(); } catch (x){}
       });
     });
+    /* 지문 등록 기기에서는 평소 비밀번호 칸을 숨기고, 하단의 작은 [비밀번호로 열기]를 누를 때만 펼친다 */
+    var PWLINK = document.getElementById('mhml-pwlink');
+    if (PWLINK){
+      PWLINK.addEventListener('click', function(){
+        document.documentElement.classList.add('mhml-pw');
+        var FP = document.getElementById('mhml-fperr');
+        if (FP){ FP.textContent = ''; FP.hidden = true; }
+        clearErr();
+        try { PW.focus(); } catch (x){}
+      });
+    }
+    /* 지문 등록 기기가 아니면 예전처럼 비밀번호 칸에 바로 입력할 수 있게 포커스한다(지문 등록 기기는 자동 지문 인증을 먼저 띄운다) */
+    if (!(window.mhmlHasRegisteredBiometric && window.mhmlHasRegisteredBiometric())){
+      try { PW.focus(); } catch (x){}
+    }
   })();
   </script>
   <?php endif; ?>
@@ -247,7 +308,11 @@ form{margin:0}
   var API = <?php echo mhml_js_json($api); ?>;
   var RETURN = <?php echo mhml_js_json($return); ?>;
   var RP = <?php echo mhml_js_json(mhml_rp_id()); ?>;
-  var ERRB = document.getElementById('mhml-err');
+  var BIO_KEY = <?php echo mhml_js_json('mhml_bio_' . $mid); ?>;
+  var ERRB = document.getElementById('mhml-fperr');
+  var ROOT = document.documentElement;
+  var SUPPORTED = !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.get);
+  var busy = false;
   function b64uToBuf(s){
     s = String(s).replace(/-/g,'+').replace(/_/g,'/');
     var pad = s.length % 4; if (pad) s += '===='.slice(pad);
@@ -268,11 +333,23 @@ form{margin:0}
     }).then(function(r){ return r.json().catch(function(){ return {ok:false,message:'서버 응답을 읽을 수 없습니다.'}; }); });
   }
   function showErr(msg){ if (ERRB){ ERRB.textContent = msg; ERRB.hidden = false; } }
-  BTN.addEventListener('click', function(){
-    if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.get){
-      showErr('이 브라우저는 지문·패스키를 지원하지 않습니다. 비밀번호로 열어 주세요.'); return;
+  function revealPassword(focus){
+    ROOT.classList.add('mhml-pw');
+    if (ERRB){ ERRB.hidden = true; }
+    if (focus){
+      var pw = document.getElementById('mh_memo_lock_pw');
+      if (pw){ try { pw.focus(); } catch (x){} }
+    }
+  }
+  function startAuth(){
+    if (busy) return;
+    if (!SUPPORTED){
+      if (ROOT.classList.contains('mhml-bio')) revealPassword(true);
+      showErr('이 브라우저는 지문·패스키를 지원하지 않습니다. 비밀번호로 열어 주세요.');
+      return;
     }
     if (ERRB) ERRB.hidden = true;
+    busy = true;
     BTN.disabled = true; var prev = BTN.textContent; BTN.textContent = '👆 지문 확인 중…';
     post('auth_options', {}).then(function(opt){
       if (!opt.ok) throw new Error(opt.message || '지문 인증을 시작할 수 없습니다.');
@@ -288,8 +365,11 @@ form{margin:0}
       return navigator.credentials.get({ publicKey: pk });
     }).then(function(cred){
       if (!cred) throw new Error('지문 인증이 취소되었습니다.');
+      var usedId = bufToB64u(cred.rawId);
+      /* 이 기기에서 지문이 통과했음을 기억해 둔다 → 다음 입장부터 비밀번호 칸 없이 지문 인증을 자동으로 띄운다 */
+      try { localStorage.setItem(BIO_KEY, usedId); } catch (x){}
       return post('auth_verify', {
-        id: bufToB64u(cred.rawId),
+        id: usedId,
         clientDataJSON: bufToB64u(cred.response.clientDataJSON),
         authenticatorData: bufToB64u(cred.response.authenticatorData),
         signature: bufToB64u(cred.response.signature),
@@ -299,13 +379,41 @@ form{margin:0}
       if (!res.ok) throw new Error(res.message || '지문 인증에 실패했습니다.');
       location.replace(res.redirect || RETURN);
     }).catch(function(err){
-      BTN.disabled = false; BTN.textContent = prev;
+      busy = false; BTN.disabled = false; BTN.textContent = prev;
       var name = err && err.name ? err.name : '';
       if (name === 'NotAllowedError') showErr('취소되었거나 일치하는 지문을 찾지 못했습니다.');
       else if (name === 'SecurityError') showErr('이 주소에서는 지문을 쓸 수 없습니다. https://' + RP + ' 로 접속해 주세요.');
       else showErr((err && err.message) || '지문 인증에 실패했습니다.');
     });
+  }
+  BTN.addEventListener('click', function(){
+    if (ERRB) ERRB.hidden = true;
+    startAuth();
   });
+
+  /* 지문 등록 기기(이 브라우저)라면 페이지 로드 즉시 지문 인증을 자동으로 호출한다.
+     브라우저 정책으로 자동 팝업이 막히거나 사용자가 취소·실패해도 영구 잠금되지 않도록
+     큰 [👆 지문으로 열기] 버튼은 그대로 두고, 하단의 작은 [비밀번호로 열기] 링크로 비번 칸을 펼칠 수 있다. */
+  if (window.mhmlHasRegisteredBiometric && window.mhmlHasRegisteredBiometric()){
+    if (!SUPPORTED){
+      revealPassword(true);
+      showErr('이 브라우저는 지문·패스키를 지원하지 않습니다. 비밀번호로 열어 주세요.');
+    } else {
+      var autoStart = function(){
+        if (document.visibilityState === 'hidden'){
+          document.addEventListener('visibilitychange', function once(){
+            if (document.visibilityState !== 'hidden'){
+              document.removeEventListener('visibilitychange', once);
+              startAuth();
+            }
+          });
+        } else {
+          startAuth();
+        }
+      };
+      setTimeout(autoStart, 120);
+    }
+  }
 })();
 </script>
 <?php endif; ?>
@@ -447,6 +555,8 @@ html.vrs-dark #mhml-panel .mhml-empty, :root[color-theme='dark'] #mhml-panel .mh
   var CSRF = <?php echo mhml_js_json($csrf); ?>;
   var API = <?php echo mhml_js_json($api); ?>;
   var CREDS = <?php echo mhml_js_json(array_values($creds)); ?>;
+  var MID = <?php echo mhml_js_json($mid); ?>;
+  var BIO_KEY = 'mhml_bio_' + MID;
   var KEEPALIVE = <?php echo $keepalive ? 'true' : 'false'; ?>;
   var panel = document.getElementById('mhml-panel');
   var fpBtn = document.getElementById('mhml-fpbtn');
@@ -524,6 +634,15 @@ html.vrs-dark #mhml-panel .mhml-empty, :root[color-theme='dark'] #mhml-panel .mh
   }
   function render(list){
     CREDS = list || [];
+    /* 이 브라우저에 저장해 둔 '지문 등록 기기' 표시가 서버 등록 목록에 없으면(다른 곳에서 삭제·전체 삭제) 지운다 */
+    try {
+      var savedBio = localStorage.getItem(BIO_KEY);
+      if (savedBio){
+        var stillThere = false;
+        for (var bi = 0; bi < CREDS.length; bi++){ if (CREDS[bi] && CREDS[bi].id === savedBio){ stillThere = true; break; } }
+        if (!stillThere) localStorage.removeItem(BIO_KEY);
+      }
+    } catch (x){}
     listEl.innerHTML = '';
     if (!CREDS.length){
       var em = document.createElement('li'); em.className = 'mhml-empty'; em.textContent = '등록된 기기가 없습니다';
@@ -592,6 +711,10 @@ html.vrs-dark #mhml-panel .mhml-empty, :root[color-theme='dark'] #mhml-panel .mh
       if (!r.ok) throw new Error(r.message || '지문 등록에 실패했습니다.');
       regBtn.disabled = false; regBtn.textContent = prev;
       labelEl.value = '';
+      /* 이 기기에 지문을 등록했음을 기억한다 → 다음 잠금 화면부터 비밀번호 칸 없이 지문 인증이 자동으로 뜬다 */
+      if (r.credential && r.credential.id){
+        try { localStorage.setItem(BIO_KEY, r.credential.id); } catch (x){}
+      }
       render(r.credentials); setMsg(r.message || '지문을 등록했습니다.');
     }).catch(function(e){
       regBtn.disabled = false; regBtn.textContent = prev;

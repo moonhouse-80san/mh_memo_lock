@@ -1,6 +1,6 @@
 <?php
 /**
- * 메모 게시판 이중잠금 (mh_memo_lock) 애드온 v1.1.0 (2026-12-28: 5회 실패 경고 메일)
+ * 메모 게시판 이중잠금 (mh_memo_lock) 애드온 v1.1.1 (2026-12-30: 지문 등록 기기 자동 지문 인증·비밀번호 입력칸 숨김)
  *
  * 위치: ./addons/mh_memo_lock/mh_memo_lock.addon.php
  *
@@ -206,6 +206,7 @@ if ($called_position === 'before_module_proc')
 		'api' => mhml_api_url(),
 		'message' => $mhml_msg,
 		'credCount' => count($mhml_creds),
+		'credIds' => array_map(function ($c) { return isset($c['id']) ? (string)$c['id'] : ''; }, $mhml_creds),
 		'mid' => $mhml_target_mid,
 		'boardTitle' => mhml_module_title_by_mid($mhml_target_mid),
 		'noPass' => (mhml_get_lock_hash() === ''),
